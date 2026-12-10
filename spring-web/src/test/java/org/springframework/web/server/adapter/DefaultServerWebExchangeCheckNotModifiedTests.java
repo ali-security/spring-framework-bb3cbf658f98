@@ -19,8 +19,11 @@ package org.springframework.web.server.adapter;
 import java.text.SimpleDateFormat;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
+import java.util.Arrays;
 import java.util.Locale;
 import java.util.TimeZone;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -68,6 +71,18 @@ class DefaultServerWebExchangeCheckNotModifiedTests {
 		String eTag = "\"etagvalue\"";
 		MockServerWebExchange exchange = MockServerWebExchange.from(get("/").ifNoneMatch("missingquotes"));
 		assertThat(exchange.checkNotModified(eTag)).isFalse();
+		assertThat(exchange.getResponse().getStatusCode()).isNull();
+		assertThat(exchange.getResponse().getHeaders().getETag()).isEqualTo(eTag);
+	}
+
+	@Test // CVE-2024-38809
+	void checkNotModifiedLargeWhitespaceIfNoneMatchHeader() throws Exception {
+		String eTag = "\"etagvalue\"";
+		char[] whitespace = new char[200_000];
+		Arrays.fill(whitespace, ' ');
+		MockServerWebExchange exchange = MockServerWebExchange.from(get("/").ifNoneMatch(new String(whitespace) + "x"));
+		CompletableFuture<Boolean> result = CompletableFuture.supplyAsync(() -> exchange.checkNotModified(eTag));
+		assertThat(result.get(5, TimeUnit.SECONDS)).isFalse();
 		assertThat(exchange.getResponse().getStatusCode()).isNull();
 		assertThat(exchange.getResponse().getHeaders().getETag()).isEqualTo(eTag);
 	}

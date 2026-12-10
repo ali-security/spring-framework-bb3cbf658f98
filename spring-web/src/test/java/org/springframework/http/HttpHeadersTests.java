@@ -35,6 +35,8 @@ import java.util.Locale;
 import java.util.Map.Entry;
 import java.util.Set;
 import java.util.TimeZone;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
 
 import org.junit.jupiter.api.Test;
 
@@ -42,6 +44,7 @@ import static java.util.stream.Collectors.toList;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
 import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException;
+import static org.assertj.core.api.Assertions.catchThrowable;
 import static org.assertj.core.api.Assertions.entry;
 
 /**
@@ -192,9 +195,15 @@ public class HttpHeadersTests {
 	}
 
 	@Test
-	public void illegalETag() {
+	public void illegalETagWithoutQuotes() {
 		String eTag = "v2.6";
 		assertThatIllegalArgumentException().isThrownBy(() -> headers.setETag(eTag));
+	}
+
+	@Test
+	public void illegalWeakETagWithoutLeadingQuote() {
+		String etag = "W/v2.6\"";
+		assertThatIllegalArgumentException().isThrownBy(() -> headers.setETag(etag));
 	}
 
 	@Test
@@ -246,6 +255,20 @@ public class HttpHeadersTests {
 		headers.setIfNoneMatch(ifNoneMatchList);
 		assertThat(headers.getIfNoneMatch()).contains("\"v2.6\"", "\"v2.7\"", "\"v2.8\"");
 		assertThat(headers.getFirst("If-None-Match")).as("Invalid If-None-Match header").isEqualTo("\"v2.6\", \"v2.7\", \"v2.8\"");
+	}
+
+	@Test  // CVE-2024-38809
+	public void ifNoneMatchWithLargeWhitespaceValueIsParsedInLinearTime() throws Exception {
+		headers.set(HttpHeaders.IF_NONE_MATCH, whitespace(200_000) + "x");
+		CompletableFuture<Throwable> result = CompletableFuture.supplyAsync(() -> catchThrowable(headers::getIfNoneMatch));
+		assertThat(result.get(5, TimeUnit.SECONDS)).isInstanceOf(IllegalArgumentException.class);
+	}
+
+	@Test  // CVE-2024-38809
+	public void ifMatchWithLargeWhitespaceValueIsParsedInLinearTime() throws Exception {
+		headers.set(HttpHeaders.IF_MATCH, "\"v2.6\"," + whitespace(200_000) + "x");
+		CompletableFuture<List<String>> result = CompletableFuture.supplyAsync(headers::getIfMatch);
+		assertThat(result.get(5, TimeUnit.SECONDS)).containsExactly("\"v2.6\"");
 	}
 
 	@Test
@@ -711,4 +734,12 @@ public class HttpHeadersTests {
 		assertThat(headers1).isEqualTo(headers2);
 		assertThat(headers2).isEqualTo(headers1);
 	}
+
+
+	private static String whitespace(int length) {
+		char[] chars = new char[length];
+		Arrays.fill(chars, ' ');
+		return new String(chars);
+	}
+
 }

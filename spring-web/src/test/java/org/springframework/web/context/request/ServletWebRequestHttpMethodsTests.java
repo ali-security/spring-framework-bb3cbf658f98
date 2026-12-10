@@ -21,7 +21,10 @@ import java.lang.annotation.Retention;
 import java.lang.annotation.RetentionPolicy;
 import java.lang.annotation.Target;
 import java.time.ZonedDateTime;
+import java.util.Arrays;
 import java.util.Date;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
 
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -84,6 +87,20 @@ class ServletWebRequestHttpMethodsTests {
 		String etag = "\"etagvalue\"";
 		servletRequest.addHeader("If-None-Match", "missingquotes");
 		assertThat(request.checkNotModified(etag)).isFalse();
+		assertThat(servletResponse.getStatus()).isEqualTo(200);
+		assertThat(servletResponse.getHeader("ETag")).isEqualTo(etag);
+	}
+
+	@ParameterizedHttpMethodTest  // CVE-2024-38809
+	void checkNotModifiedLargeWhitespaceIfNoneMatchHeader(String method) throws Exception {
+		setUpRequest(method);
+
+		String etag = "\"etagvalue\"";
+		char[] whitespace = new char[200_000];
+		Arrays.fill(whitespace, ' ');
+		servletRequest.addHeader("If-None-Match", new String(whitespace) + "x");
+		CompletableFuture<Boolean> result = CompletableFuture.supplyAsync(() -> request.checkNotModified(etag));
+		assertThat(result.get(5, TimeUnit.SECONDS)).isFalse();
 		assertThat(servletResponse.getStatus()).isEqualTo(200);
 		assertThat(servletResponse.getHeader("ETag")).isEqualTo(etag);
 	}
